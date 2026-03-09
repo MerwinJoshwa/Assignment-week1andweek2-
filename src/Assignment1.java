@@ -1,104 +1,97 @@
 import java.util.*;
 
-class Transaction {
-    int id;
-    int amount;
-    String merchant;
-    long timestamp; // in minutes for simplicity
-    String account;
+class MultiLevelCache {
+    // Inner class for LRU Cache logic
+    class LRUCache<K, V> extends LinkedHashMap<K, V> {
+        private final int capacity;
+        private int hits = 0;
+        private int misses = 0;
 
-    Transaction(int id, int amount, String merchant, long timestamp, String account) {
-        this.id = id;
-        this.amount = amount;
-        this.merchant = merchant;
-        this.timestamp = timestamp;
-        this.account = account;
-    }
-}
-
-class FraudDetector {
-    private List<Transaction> history = new ArrayList<>();
-
-    public void addTransaction(Transaction t) {
-        history.add(t);
-    }
-
-    public List<String> findTwoSum(int target) {
-        Map<Integer, Integer> complements = new HashMap<>();
-        List<String> pairs = new ArrayList<>();
-
-        for (Transaction t : history) {
-            int complement = target - t.amount;
-            if (complements.containsKey(complement)) {
-                pairs.add("(id:" + complements.get(complement) + ", id:" + t.id + ")");
-            }
-            complements.put(t.amount, t.id);
-        }
-        return pairs;
-    }
-
-    public List<String> detectDuplicates() {
-        Map<String, List<String>> merchantAmountMap = new HashMap<>();
-        List<String> duplicates = new ArrayList<>();
-
-        for (Transaction t : history) {
-            String key = t.merchant + "_" + t.amount;
-            merchantAmountMap.computeIfAbsent(key, k -> new ArrayList<>()).add(t.account);
+        public LRUCache(int capacity) {
+            super(capacity, 0.75f, true);
+            this.capacity = capacity;
         }
 
-        for (Map.Entry<String, List<String>> entry : merchantAmountMap.entrySet()) {
-            if (entry.getValue().size() > 1) {
-                duplicates.add("Merchant/Amount: " + entry.getKey() + " Accounts: " + entry.getValue());
-            }
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
+            return size() > capacity;
         }
-        return duplicates;
+
+        public V get(Object key) {
+            V value = super.get(key);
+            if (value != null) hits++; else misses++;
+            return value;
+        }
+
+        public double getHitRate() {
+            int total = hits + misses;
+            return total == 0 ? 0 : (double) hits / total * 100;
+        }
     }
 
-    public List<List<Integer>> findKSum(int k, int target) {
-        history.sort(Comparator.comparingInt(t -> t.amount));
-        return kSumHelper(0, k, target);
+    private LRUCache<String, String> l1 = new LRUCache<>(10000); // Memory
+    private LRUCache<String, String> l2 = new LRUCache<>(100000); // SSD Simulation
+    private Map<String, String> l3 = new HashMap<>(); // Database Simulation
+
+    public MultiLevelCache() {
+        l3.put("video_123", "Video Data 123");
+        l3.put("video_999", "Video Data 999");
     }
 
-    private List<List<Integer>> kSumHelper(int start, int k, int target) {
-        List<List<Integer>> res = new ArrayList<>();
-        if (start == history.size()) return res;
+    public String getVideo(String videoId) {
+        long start = System.nanoTime();
 
-        if (k == 2) {
-            int left = start, right = history.size() - 1;
-            while (left < right) {
-                int sum = history.get(left).amount + history.get(right).amount;
-                if (sum == target) {
-                    res.add(new ArrayList<>(Arrays.asList(history.get(left).id, history.get(right).id)));
-                    while (left < right && history.get(left).amount == history.get(left + 1).amount) left++;
-                    while (left < right && history.get(right).amount == history.get(right - 1).amount) right--;
-                    left++; right--;
-                } else if (sum < target) left++;
-                else right--;
-            }
-        } else {
-            for (int i = start; i < history.size() - k + 1; i++) {
-                List<List<Integer>> temp = kSumHelper(i + 1, k - 1, target - history.get(i).amount);
-                for (List<Integer> t : temp) {
-                    t.add(0, history.get(i).id);
-                    res.add(t);
-                }
-                while (i < history.size() - 1 && history.get(i).amount == history.get(i + 1).amount) i++;
-            }
+        // Check L1
+        String data = l1.get(videoId);
+        if (data != null) {
+            logResult("L1 HIT", start);
+            return data;
         }
-        return res;
+
+        // Check L2
+        data = l2.get(videoId);
+        if (data != null) {
+            l1.put(videoId, data); // Promote to L1
+            logResult("L1 MISS -> L2 HIT (Promoted to L1)", start);
+            return data;
+        }
+
+        // Check L3 (Database)
+        data = l3.get(videoId);
+        if (data != null) {
+            l2.put(videoId, data); // Add to L2
+            logResult("L1 MISS -> L2 MISS -> L3 HIT (Added to L2)", start);
+            return data;
+        }
+
+        return "Not Found";
+    }
+
+    private void logResult(String path, long startTime) {
+        double durationMs = (System.nanoTime() - startTime) / 1_000_000.0;
+        System.out.printf("%s (%.2fms)\n", path, durationMs);
+    }
+
+    public void getStatistics() {
+        System.out.println("\n--- Cache Statistics ---");
+        System.out.printf("L1 Hit Rate: %.1f%%\n", l1.getHitRate());
+        System.out.printf("L2 Hit Rate: %.1f%%\n", l2.getHitRate());
     }
 }
 
 public class Assignment1 {
     public static void main(String[] args) {
-        FraudDetector detector = new FraudDetector();
-        detector.addTransaction(new Transaction(1, 500, "Store A", 600, "acc1"));
-        detector.addTransaction(new Transaction(2, 300, "Store B", 615, "acc2"));
-        detector.addTransaction(new Transaction(3, 200, "Store C", 630, "acc3"));
-        detector.addTransaction(new Transaction(4, 500, "Store A", 645, "acc4"));
+        MultiLevelCache cache = new MultiLevelCache();
 
-        System.out.println("Two Sum (500): " + detector.findTwoSum(500));
-        System.out.println("Duplicates: " + detector.detectDuplicates());
-        System.out.println("3-Sum (1000): " + detector.findKSum(3, 1000));
+        System.out.println("First Access (video_123):");
+        cache.getVideo("video_123");
+
+        System.out.println("\nSecond Access (video_123):");
+        cache.getVideo("video_123");
+
+        System.out.println("\nAccessing new video (video_999):");
+        cache.getVideo("video_999");
+
+        cache.getStatistics();
     }
 }
