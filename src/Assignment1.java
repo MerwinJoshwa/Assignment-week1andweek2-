@@ -1,57 +1,45 @@
 import java.util.*;
+import java.util.concurrent.*;
 
-class UsernameManager {
-    private HashMap<String, Long> userRegistry = new HashMap<>();
-    private HashMap<String, Integer> attempts = new HashMap<>();
-    private String mostAttempted = "";
-    private int maxCount = 0;
+class FlashSaleManager {
+    private ConcurrentHashMap<String, Integer> inventory = new ConcurrentHashMap<>();
 
-    public UsernameManager() {
-        userRegistry.put("merwin", 10001L);
-        userRegistry.put("jane_smith",10002L);
+    private ConcurrentHashMap<String, ConcurrentLinkedQueue<Integer>> waitlists = new ConcurrentHashMap<>();
+
+    public void addProduct(String productId, int stock) {
+        inventory.put(productId, stock);
+        waitlists.put(productId, new ConcurrentLinkedQueue<>());
     }
 
-    public boolean checkAvailability(String username) {
-        int count = attempts.getOrDefault(username, 0) + 1;
-        attempts.put(username, count);
+    public String purchaseItem(String productId, int userId) {
+        synchronized (inventory) {
+            int currentStock = inventory.getOrDefault(productId, 0);
 
-        if (count > maxCount) {
-            maxCount = count;
-            mostAttempted = username;
-        }
-
-        return !userRegistry.containsKey(username);
-    }
-
-    public List<String> suggestAlternatives(String username) {
-        List<String> suggestions = new ArrayList<>();
-        int suffix = 1;
-
-        while (suggestions.size() < 3) {
-            String candidate = username + suffix;
-            if (!userRegistry.containsKey(candidate)) {
-                suggestions.add(candidate);
+            if (currentStock > 0) {
+                inventory.put(productId, currentStock - 1);
+                return "Success, " + (currentStock - 1) + " units remaining";
+            } else {
+                ConcurrentLinkedQueue<Integer> queue = waitlists.get(productId);
+                queue.add(userId);
+                return "Added to waiting list, position #" + queue.size();
             }
-            suffix++;
         }
-        return suggestions;
     }
 
-    public String getMostAttempted() {
-        return mostAttempted + " (" + maxCount + " attempts)";
+    public int checkStock(String productId) {
+        return inventory.getOrDefault(productId, 0);
     }
 }
 
-public class Assignment1 {
+public class Assignment1{
     public static void main(String[] args) {
-        UsernameManager manager = new UsernameManager();
+        FlashSaleManager sale = new FlashSaleManager();
+        sale.addProduct("IPHONE15", 2);
+        System.out.println(sale.checkStock("IPHONE15"));
 
-        System.out.println("Is 'john_doe' available? " + manager.checkAvailability("john_doe"));
-        System.out.println("Is 'jane_smith' available? " + manager.checkAvailability("jane_smith"));
 
-        System.out.println("Suggestions for 'john_doe': " + manager.suggestAlternatives("john_doe"));
-
-        manager.checkAvailability("john_doe"); // Second attempt for john_doe
-        System.out.println("Most attempted: " + manager.getMostAttempted());
+        System.out.println(sale.purchaseItem("IPHONE15", 101));
+        System.out.println(sale.purchaseItem("IPHONE15", 102));
+        System.out.println(sale.purchaseItem("IPHONE15", 103));
     }
 }
