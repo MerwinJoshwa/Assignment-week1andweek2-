@@ -1,95 +1,104 @@
 import java.util.*;
 
-class ParkingManager {
-    enum Status { EMPTY, OCCUPIED, DELETED }
+class Transaction {
+    int id;
+    int amount;
+    String merchant;
+    long timestamp; // in minutes for simplicity
+    String account;
 
-    class Spot {
-        String licensePlate;
-        long entryTime;
-        Status status = Status.EMPTY;
+    Transaction(int id, int amount, String merchant, long timestamp, String account) {
+        this.id = id;
+        this.amount = amount;
+        this.merchant = merchant;
+        this.timestamp = timestamp;
+        this.account = account;
+    }
+}
 
-        Spot() {}
+class FraudDetector {
+    private List<Transaction> history = new ArrayList<>();
+
+    public void addTransaction(Transaction t) {
+        history.add(t);
     }
 
-    private final int CAPACITY = 500;
-    private final double HOURLY_RATE = 5.0;
-    private Spot[] lot = new Spot[CAPACITY];
-    private int occupiedCount = 0;
-    private int totalProbes = 0;
-    private int totalParkings = 0;
+    public List<String> findTwoSum(int target) {
+        Map<Integer, Integer> complements = new HashMap<>();
+        List<String> pairs = new ArrayList<>();
 
-    public ParkingManager() {
-        for (int i = 0; i < CAPACITY; i++) lot[i] = new Spot();
-    }
-
-    private int hash(String licensePlate) {
-        return Math.abs(licensePlate.hashCode()) % CAPACITY;
-    }
-
-    public String parkVehicle(String licensePlate) {
-        if (occupiedCount >= CAPACITY) return "Lot Full";
-
-        int preferredSpot = hash(licensePlate);
-        int currentSpot = preferredSpot;
-        int probes = 0;
-
-        while (lot[currentSpot].status == Status.OCCUPIED) {
-            currentSpot = (currentSpot + 1) % CAPACITY;
-            probes++;
-        }
-
-        lot[currentSpot].licensePlate = licensePlate;
-        lot[currentSpot].entryTime = System.currentTimeMillis();
-        lot[currentSpot].status = Status.OCCUPIED;
-
-        occupiedCount++;
-        totalProbes += probes;
-        totalParkings++;
-
-        return "Assigned spot #" + currentSpot + " (" + probes + " probes)";
-    }
-
-    public String exitVehicle(String licensePlate) {
-        int preferredSpot = hash(licensePlate);
-        int currentSpot = preferredSpot;
-        int startPos = currentSpot;
-
-        while (lot[currentSpot].status != Status.EMPTY) {
-            if (lot[currentSpot].status == Status.OCCUPIED && lot[currentSpot].licensePlate.equals(licensePlate)) {
-                long durationMs = System.currentTimeMillis() - lot[currentSpot].entryTime;
-                double hours = Math.max(1.0, durationMs / 3600000.0);
-                double fee = hours * HOURLY_RATE;
-
-                lot[currentSpot].status = Status.DELETED;
-                lot[currentSpot].licensePlate = null;
-                occupiedCount--;
-
-                return String.format("Spot #%d freed, Fee: $%.2f", currentSpot, fee);
+        for (Transaction t : history) {
+            int complement = target - t.amount;
+            if (complements.containsKey(complement)) {
+                pairs.add("(id:" + complements.get(complement) + ", id:" + t.id + ")");
             }
-            currentSpot = (currentSpot + 1) % CAPACITY;
-            if (currentSpot == startPos) break;
+            complements.put(t.amount, t.id);
         }
-        return "Vehicle not found";
+        return pairs;
     }
 
-    public void getStatistics() {
-        double occupancy = (occupiedCount * 100.0) / CAPACITY;
-        double avgProbes = totalParkings == 0 ? 0 : (double) totalProbes / totalParkings;
-        System.out.println("\n--- Parking Stats ---");
-        System.out.println("Occupancy: " + occupancy + "%");
-        System.out.println("Avg Probes: " + String.format("%.2f", avgProbes));
+    public List<String> detectDuplicates() {
+        Map<String, List<String>> merchantAmountMap = new HashMap<>();
+        List<String> duplicates = new ArrayList<>();
+
+        for (Transaction t : history) {
+            String key = t.merchant + "_" + t.amount;
+            merchantAmountMap.computeIfAbsent(key, k -> new ArrayList<>()).add(t.account);
+        }
+
+        for (Map.Entry<String, List<String>> entry : merchantAmountMap.entrySet()) {
+            if (entry.getValue().size() > 1) {
+                duplicates.add("Merchant/Amount: " + entry.getKey() + " Accounts: " + entry.getValue());
+            }
+        }
+        return duplicates;
+    }
+
+    public List<List<Integer>> findKSum(int k, int target) {
+        history.sort(Comparator.comparingInt(t -> t.amount));
+        return kSumHelper(0, k, target);
+    }
+
+    private List<List<Integer>> kSumHelper(int start, int k, int target) {
+        List<List<Integer>> res = new ArrayList<>();
+        if (start == history.size()) return res;
+
+        if (k == 2) {
+            int left = start, right = history.size() - 1;
+            while (left < right) {
+                int sum = history.get(left).amount + history.get(right).amount;
+                if (sum == target) {
+                    res.add(new ArrayList<>(Arrays.asList(history.get(left).id, history.get(right).id)));
+                    while (left < right && history.get(left).amount == history.get(left + 1).amount) left++;
+                    while (left < right && history.get(right).amount == history.get(right - 1).amount) right--;
+                    left++; right--;
+                } else if (sum < target) left++;
+                else right--;
+            }
+        } else {
+            for (int i = start; i < history.size() - k + 1; i++) {
+                List<List<Integer>> temp = kSumHelper(i + 1, k - 1, target - history.get(i).amount);
+                for (List<Integer> t : temp) {
+                    t.add(0, history.get(i).id);
+                    res.add(t);
+                }
+                while (i < history.size() - 1 && history.get(i).amount == history.get(i + 1).amount) i++;
+            }
+        }
+        return res;
     }
 }
 
 public class Assignment1 {
     public static void main(String[] args) {
-        ParkingManager pm = new ParkingManager();
+        FraudDetector detector = new FraudDetector();
+        detector.addTransaction(new Transaction(1, 500, "Store A", 600, "acc1"));
+        detector.addTransaction(new Transaction(2, 300, "Store B", 615, "acc2"));
+        detector.addTransaction(new Transaction(3, 200, "Store C", 630, "acc3"));
+        detector.addTransaction(new Transaction(4, 500, "Store A", 645, "acc4"));
 
-        System.out.println(pm.parkVehicle("ABC-1234"));
-        System.out.println(pm.parkVehicle("ABC-1235"));
-        System.out.println(pm.parkVehicle("XYZ-9999"));
-
-        System.out.println(pm.exitVehicle("ABC-1234"));
-        pm.getStatistics();
+        System.out.println("Two Sum (500): " + detector.findTwoSum(500));
+        System.out.println("Duplicates: " + detector.detectDuplicates());
+        System.out.println("3-Sum (1000): " + detector.findKSum(3, 1000));
     }
 }
