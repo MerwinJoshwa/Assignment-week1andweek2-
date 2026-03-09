@@ -1,69 +1,61 @@
+import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
 
-class TokenBucket {
-    private final long maxTokens;
-    private final long refillRatePerMs;
-    private final AtomicLong currentTokens;
-    private final AtomicLong lastRefillTimestamp;
-
-    public TokenBucket(long maxTokens, long refillRatePerHour) {
-        this.maxTokens = maxTokens;
-        this.refillRatePerMs = refillRatePerHour / (60 * 60 * 1000L);
-        this.currentTokens = new AtomicLong(maxTokens);
-        this.lastRefillTimestamp = new AtomicLong(System.currentTimeMillis());
+class AutocompleteSystem {
+    class TrieNode {
+        Map<Character, TrieNode> children = new HashMap<>();
+        Map<String, Integer> queryFrequencies = new HashMap<>();
     }
 
-    public synchronized boolean allowRequest() {
-        refill();
-        if (currentTokens.get() > 0) {
-            currentTokens.decrementAndGet();
-            return true;
-        }
-        return false;
-    }
+    private final TrieNode root = new TrieNode();
+    private final int MAX_SUGGESTIONS = 10;
 
-    private void refill() {
-        long now = System.currentTimeMillis();
-        long last = lastRefillTimestamp.get();
-        long delta = now - last;
-
-        long tokensToAdd = delta * refillRatePerMs;
-
-        if (tokensToAdd > 0) {
-            long newValue = Math.min(maxTokens, currentTokens.get() + tokensToAdd);
-            currentTokens.set(newValue);
-            lastRefillTimestamp.set(now);
+    public void updateFrequency(String query) {
+        TrieNode curr = root;
+        for (char c : query.toCharArray()) {
+            curr.children.putIfAbsent(c, new TrieNode());
+            curr = curr.children.get(c);
+            curr.queryFrequencies.put(query, curr.queryFrequencies.getOrDefault(query, 0) + 1);
         }
     }
 
-    public long getTokens() { return currentTokens.get(); }
-    public long getResetTime() { return (lastRefillTimestamp.get() + (60 * 60 * 1000L)) / 1000L; }
-}
-
-class RateLimiter {
-    private final ConcurrentHashMap<String, TokenBucket> clients = new ConcurrentHashMap<>();
-    private final long LIMIT = 1000;
-
-    public String checkRateLimit(String clientId) {
-        TokenBucket bucket = clients.computeIfAbsent(clientId, k -> new TokenBucket(LIMIT, LIMIT));
-
-        if (bucket.allowRequest()) {
-            return "Allowed (" + bucket.getTokens() + " requests remaining)";
-        } else {
-            return "Denied (0 requests remaining, retry after " + bucket.getResetTime() + "s)";
+    public List<String> search(String prefix) {
+        TrieNode curr = root;
+        for (char c : prefix.toCharArray()) {
+            if (!curr.children.containsKey(c)) return Collections.emptyList();
+            curr = curr.children.get(c);
         }
+
+        PriorityQueue<Map.Entry<String, Integer>> minHeap = new PriorityQueue<>(
+                Comparator.comparingInt(Map.Entry::getValue)
+        );
+
+        for (Map.Entry<String, Integer> entry : curr.queryFrequencies.entrySet()) {
+            minHeap.offer(entry);
+            if (minHeap.size() > MAX_SUGGESTIONS) minHeap.poll();
+        }
+
+        List<String> results = new ArrayList<>();
+        while (!minHeap.isEmpty()) {
+            results.add(0, minHeap.poll().getKey());
+        }
+        return results;
     }
 }
 
 public class Assignment1 {
     public static void main(String[] args) {
-        RateLimiter limiter = new RateLimiter();
+        AutocompleteSystem engine = new AutocompleteSystem();
 
-        System.out.println(limiter.checkRateLimit("client_1"));
-        System.out.println(limiter.checkRateLimit("client_1"));
+        engine.updateFrequency("java tutorial");
+        engine.updateFrequency("javascript");
+        engine.updateFrequency("java download");
+        for(int i=0; i<5; i++) engine.updateFrequency("java tutorial");
 
-        for(int i=0; i<1000; i++) limiter.checkRateLimit("client_2");
-        System.out.println(limiter.checkRateLimit("client_2"));
+        System.out.println("Suggestions for 'jav':");
+        List<String> suggestions = engine.search("jav");
+        for (int i = 0; i < suggestions.size(); i++) {
+            System.out.println((i + 1) + ". " + suggestions.get(i));
+        }
     }
 }
