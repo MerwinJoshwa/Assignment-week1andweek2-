@@ -1,68 +1,56 @@
 import java.util.*;
+import java.util.concurrent.*;
 
-class PlagiarismDetector {
-    private Map<String, Set<String>> ngramDatabase = new HashMap<>();
-    private Map<String, Integer> docTotalNgrams = new HashMap<>();
-    private final int N = 5;
+class AnalyticsSystem {
+    private ConcurrentHashMap<String, Integer> pageViews = new ConcurrentHashMap<>();
+    private ConcurrentHashMap<String, Set<String>> uniqueVisitors = new ConcurrentHashMap<>();
+    private ConcurrentHashMap<String, Integer> sources = new ConcurrentHashMap<>();
+    private int totalEvents = 0;
 
-    public void addDocument(String docId, String content) {
-        List<String> ngrams = generateNgrams(content);
-        docTotalNgrams.put(docId, ngrams.size());
+    public void processEvent(String url, String userId, String source) {
+        pageViews.merge(url, 1, Integer::sum);
 
-        for (String ngram : ngrams) {
-            ngramDatabase.computeIfAbsent(ngram, k -> new HashSet<>()).add(docId);
-        }
+        uniqueVisitors.computeIfAbsent(url, k -> ConcurrentHashMap.newKeySet()).add(userId);
+        sources.merge(source, 1, Integer::sum);
+        totalEvents++;
     }
 
-    public void analyzeDocument(String newDocId, String content) {
-        List<String> ngrams = generateNgrams(content);
-        Map<String, Integer> matchCounts = new HashMap<>();
+    public void getDashboard() {
+        System.out.println("--- REAL-TIME DASHBOARD (Updated every 5s) ---");
 
-        for (String ngram : ngrams) {
-            if (ngramDatabase.containsKey(ngram)) {
-                for (String existingDocId : ngramDatabase.get(ngram)) {
-                    matchCounts.put(existingDocId, matchCounts.getOrDefault(existingDocId, 0) + 1);
-                }
-            }
+        PriorityQueue<Map.Entry<String, Integer>> topPages = new PriorityQueue<>(Comparator.comparingInt(Map.Entry::getValue));
+
+        for (Map.Entry<String, Integer> entry : pageViews.entrySet()) {
+            topPages.offer(entry);
+            if (topPages.size() > 10) topPages.poll();
         }
 
-        System.out.println("Analysis for: " + newDocId);
-        System.out.println("Extracted " + ngrams.size() + " n-grams");
+        List<Map.Entry<String, Integer>> sortedTop = new ArrayList<>(topPages);
+        sortedTop.sort((a, b) -> b.getValue().compareTo(a.getValue()));
 
-        for (Map.Entry<String, Integer> entry : matchCounts.entrySet()) {
-            String otherDocId = entry.getKey();
-            int matches = entry.getValue();
-            double similarity = (double) matches / ngrams.size() * 100;
-
-            System.out.printf("-> Found %d matches with %s\n", matches, otherDocId);
-            System.out.printf("-> Similarity: %.1f%% %s\n",
-                    similarity, (similarity > 50 ? "(PLAGIARISM DETECTED)" : (similarity > 10 ? "(SUSPICIOUS)" : "")));
+        System.out.println("Top Pages:");
+        for (Map.Entry<String, Integer> entry : sortedTop) {
+            int uniques = uniqueVisitors.get(entry.getKey()).size();
+            System.out.printf("1. %s - %d views (%d unique)\n", entry.getKey(), entry.getValue(), uniques);
         }
-    }
 
-    private List<String> generateNgrams(String text) {
-        List<String> ngrams = new ArrayList<>();
-        String[] words = text.toLowerCase().replaceAll("[^a-zA-Z ]", "").split("\\s+");
-
-        for (int i = 0; i <= words.length - N; i++) {
-            StringBuilder sb = new StringBuilder();
-            for (int j = 0; j < N; j++) {
-                sb.append(words[i + j]).append(" ");
-            }
-            ngrams.add(sb.toString().trim());
+        System.out.println("\nTraffic Sources:");
+        for (Map.Entry<String, Integer> entry : sources.entrySet()) {
+            double percent = (entry.getValue() * 100.0) / totalEvents;
+            System.out.printf("%s: %.1f%%\n", entry.getKey(), percent);
         }
-        return ngrams;
     }
 }
 
-public class Assignment1 {
+public class Assignment1{
     public static void main(String[] args) {
-        PlagiarismDetector detector = new PlagiarismDetector();
+        AnalyticsSystem dashboard = new AnalyticsSystem();
 
-        detector.addDocument("essay_089.txt", "The quick brown fox jumps over the lazy dog in the forest.");
-        detector.addDocument("essay_092.txt", "Data structures are fundamental for efficient software development and performance.");
+        dashboard.processEvent("/news/breaking", "user1", "google");
+        dashboard.processEvent("/news/breaking", "user2", "facebook");
+        dashboard.processEvent("/sports/championship", "user3", "google");
+        dashboard.processEvent("/news/breaking", "user1", "direct"); // Unique check
 
-        String studentEssay = "Data structures are fundamental for efficient software building and performance.";
-        detector.analyzeDocument("student_submission.txt", studentEssay);
+        dashboard.getDashboard();
     }
 }
