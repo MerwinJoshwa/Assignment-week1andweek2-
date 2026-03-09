@@ -1,68 +1,68 @@
 import java.util.*;
 
-class DNSCache {
-    class DNSEntry {
-        String ip;
-        long expiryTime;
+class PlagiarismDetector {
+    private Map<String, Set<String>> ngramDatabase = new HashMap<>();
+    private Map<String, Integer> docTotalNgrams = new HashMap<>();
+    private final int N = 5;
 
-        DNSEntry(String ip, int ttlSeconds) {
-            this.ip = ip;
-            this.expiryTime = System.currentTimeMillis() + (ttlSeconds * 1000L);
-        }
+    public void addDocument(String docId, String content) {
+        List<String> ngrams = generateNgrams(content);
+        docTotalNgrams.put(docId, ngrams.size());
 
-        boolean isExpired() {
-            return System.currentTimeMillis() > expiryTime;
+        for (String ngram : ngrams) {
+            ngramDatabase.computeIfAbsent(ngram, k -> new HashSet<>()).add(docId);
         }
     }
 
-    private Map<String, DNSEntry> cache = new HashMap<>();
-    private int hits = 0;
-    private int misses = 0;
+    public void analyzeDocument(String newDocId, String content) {
+        List<String> ngrams = generateNgrams(content);
+        Map<String, Integer> matchCounts = new HashMap<>();
 
-    public String resolve(String domain) {
-        DNSEntry entry = cache.get(domain);
-
-        if (entry != null && !entry.isExpired()) {
-            hits++;
-            System.out.print("Cache HIT -> ");
-            return entry.ip;
+        for (String ngram : ngrams) {
+            if (ngramDatabase.containsKey(ngram)) {
+                for (String existingDocId : ngramDatabase.get(ngram)) {
+                    matchCounts.put(existingDocId, matchCounts.getOrDefault(existingDocId, 0) + 1);
+                }
+            }
         }
 
-        misses++;
-        if (entry != null) cache.remove(domain); // Clean up expired entry
+        System.out.println("Analysis for: " + newDocId);
+        System.out.println("Extracted " + ngrams.size() + " n-grams");
 
-        System.out.print("Cache MISS -> Querying Upstream -> ");
-        String resolvedIp = queryUpstreamDNS(domain);
+        for (Map.Entry<String, Integer> entry : matchCounts.entrySet()) {
+            String otherDocId = entry.getKey();
+            int matches = entry.getValue();
+            double similarity = (double) matches / ngrams.size() * 100;
 
-        cache.put(domain, new DNSEntry(resolvedIp, 5));
-        return resolvedIp;
+            System.out.printf("-> Found %d matches with %s\n", matches, otherDocId);
+            System.out.printf("-> Similarity: %.1f%% %s\n",
+                    similarity, (similarity > 50 ? "(PLAGIARISM DETECTED)" : (similarity > 10 ? "(SUSPICIOUS)" : "")));
+        }
     }
 
-    private String queryUpstreamDNS(String domain) {
-        return "172.217.14." + (new Random().nextInt(255));
-    }
+    private List<String> generateNgrams(String text) {
+        List<String> ngrams = new ArrayList<>();
+        String[] words = text.toLowerCase().replaceAll("[^a-zA-Z ]", "").split("\\s+");
 
-    public void getCacheStats() {
-        double total = hits + misses;
-        double hitRate = (total == 0) ? 0 : (hits / total) * 100;
-        System.out.println("\n--- Stats ---");
-        System.out.println("Hit Rate: " + hitRate + "% | Hits: " + hits + " | Misses: " + misses);
+        for (int i = 0; i <= words.length - N; i++) {
+            StringBuilder sb = new StringBuilder();
+            for (int j = 0; j < N; j++) {
+                sb.append(words[i + j]).append(" ");
+            }
+            ngrams.add(sb.toString().trim());
+        }
+        return ngrams;
     }
 }
 
 public class Assignment1 {
-    public static void main(String[] args) throws InterruptedException {
-        DNSCache dns = new DNSCache();
+    public static void main(String[] args) {
+        PlagiarismDetector detector = new PlagiarismDetector();
 
-        System.out.println(dns.resolve("google.com"));
+        detector.addDocument("essay_089.txt", "The quick brown fox jumps over the lazy dog in the forest.");
+        detector.addDocument("essay_092.txt", "Data structures are fundamental for efficient software development and performance.");
 
-        System.out.println(dns.resolve("google.com"));
-
-        System.out.println("\n...Waiting for TTL to expire...");
-        Thread.sleep(6000);
-
-        System.out.println(dns.resolve("google.com"));
-
-        dns.getCacheStats();
+        String studentEssay = "Data structures are fundamental for efficient software building and performance.";
+        detector.analyzeDocument("student_submission.txt", studentEssay);
     }
 }
