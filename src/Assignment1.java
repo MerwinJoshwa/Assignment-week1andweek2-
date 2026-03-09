@@ -1,61 +1,95 @@
 import java.util.*;
-import java.util.concurrent.*;
 
-class AutocompleteSystem {
-    class TrieNode {
-        Map<Character, TrieNode> children = new HashMap<>();
-        Map<String, Integer> queryFrequencies = new HashMap<>();
+class ParkingManager {
+    enum Status { EMPTY, OCCUPIED, DELETED }
+
+    class Spot {
+        String licensePlate;
+        long entryTime;
+        Status status = Status.EMPTY;
+
+        Spot() {}
     }
 
-    private final TrieNode root = new TrieNode();
-    private final int MAX_SUGGESTIONS = 10;
+    private final int CAPACITY = 500;
+    private final double HOURLY_RATE = 5.0;
+    private Spot[] lot = new Spot[CAPACITY];
+    private int occupiedCount = 0;
+    private int totalProbes = 0;
+    private int totalParkings = 0;
 
-    public void updateFrequency(String query) {
-        TrieNode curr = root;
-        for (char c : query.toCharArray()) {
-            curr.children.putIfAbsent(c, new TrieNode());
-            curr = curr.children.get(c);
-            curr.queryFrequencies.put(query, curr.queryFrequencies.getOrDefault(query, 0) + 1);
-        }
+    public ParkingManager() {
+        for (int i = 0; i < CAPACITY; i++) lot[i] = new Spot();
     }
 
-    public List<String> search(String prefix) {
-        TrieNode curr = root;
-        for (char c : prefix.toCharArray()) {
-            if (!curr.children.containsKey(c)) return Collections.emptyList();
-            curr = curr.children.get(c);
+    private int hash(String licensePlate) {
+        return Math.abs(licensePlate.hashCode()) % CAPACITY;
+    }
+
+    public String parkVehicle(String licensePlate) {
+        if (occupiedCount >= CAPACITY) return "Lot Full";
+
+        int preferredSpot = hash(licensePlate);
+        int currentSpot = preferredSpot;
+        int probes = 0;
+
+        while (lot[currentSpot].status == Status.OCCUPIED) {
+            currentSpot = (currentSpot + 1) % CAPACITY;
+            probes++;
         }
 
-        PriorityQueue<Map.Entry<String, Integer>> minHeap = new PriorityQueue<>(
-                Comparator.comparingInt(Map.Entry::getValue)
-        );
+        lot[currentSpot].licensePlate = licensePlate;
+        lot[currentSpot].entryTime = System.currentTimeMillis();
+        lot[currentSpot].status = Status.OCCUPIED;
 
-        for (Map.Entry<String, Integer> entry : curr.queryFrequencies.entrySet()) {
-            minHeap.offer(entry);
-            if (minHeap.size() > MAX_SUGGESTIONS) minHeap.poll();
-        }
+        occupiedCount++;
+        totalProbes += probes;
+        totalParkings++;
 
-        List<String> results = new ArrayList<>();
-        while (!minHeap.isEmpty()) {
-            results.add(0, minHeap.poll().getKey());
+        return "Assigned spot #" + currentSpot + " (" + probes + " probes)";
+    }
+
+    public String exitVehicle(String licensePlate) {
+        int preferredSpot = hash(licensePlate);
+        int currentSpot = preferredSpot;
+        int startPos = currentSpot;
+
+        while (lot[currentSpot].status != Status.EMPTY) {
+            if (lot[currentSpot].status == Status.OCCUPIED && lot[currentSpot].licensePlate.equals(licensePlate)) {
+                long durationMs = System.currentTimeMillis() - lot[currentSpot].entryTime;
+                double hours = Math.max(1.0, durationMs / 3600000.0);
+                double fee = hours * HOURLY_RATE;
+
+                lot[currentSpot].status = Status.DELETED;
+                lot[currentSpot].licensePlate = null;
+                occupiedCount--;
+
+                return String.format("Spot #%d freed, Fee: $%.2f", currentSpot, fee);
+            }
+            currentSpot = (currentSpot + 1) % CAPACITY;
+            if (currentSpot == startPos) break;
         }
-        return results;
+        return "Vehicle not found";
+    }
+
+    public void getStatistics() {
+        double occupancy = (occupiedCount * 100.0) / CAPACITY;
+        double avgProbes = totalParkings == 0 ? 0 : (double) totalProbes / totalParkings;
+        System.out.println("\n--- Parking Stats ---");
+        System.out.println("Occupancy: " + occupancy + "%");
+        System.out.println("Avg Probes: " + String.format("%.2f", avgProbes));
     }
 }
 
 public class Assignment1 {
     public static void main(String[] args) {
-        AutocompleteSystem engine = new AutocompleteSystem();
+        ParkingManager pm = new ParkingManager();
 
-        engine.updateFrequency("java tutorial");
-        engine.updateFrequency("javascript");
-        engine.updateFrequency("java download");
-        for(int i=0; i<5; i++) engine.updateFrequency("java tutorial");
+        System.out.println(pm.parkVehicle("ABC-1234"));
+        System.out.println(pm.parkVehicle("ABC-1235"));
+        System.out.println(pm.parkVehicle("XYZ-9999"));
 
-        System.out.println("Suggestions for 'jav':");
-        List<String> suggestions = engine.search("jav");
-        for (int i = 0; i < suggestions.size(); i++) {
-            System.out.println((i + 1) + ". " + suggestions.get(i));
-        }
+        System.out.println(pm.exitVehicle("ABC-1234"));
+        pm.getStatistics();
     }
 }
