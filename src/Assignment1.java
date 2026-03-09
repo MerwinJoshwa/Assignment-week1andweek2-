@@ -1,56 +1,69 @@
-import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
-class AnalyticsSystem {
-    private ConcurrentHashMap<String, Integer> pageViews = new ConcurrentHashMap<>();
-    private ConcurrentHashMap<String, Set<String>> uniqueVisitors = new ConcurrentHashMap<>();
-    private ConcurrentHashMap<String, Integer> sources = new ConcurrentHashMap<>();
-    private int totalEvents = 0;
+class TokenBucket {
+    private final long maxTokens;
+    private final long refillRatePerMs;
+    private final AtomicLong currentTokens;
+    private final AtomicLong lastRefillTimestamp;
 
-    public void processEvent(String url, String userId, String source) {
-        pageViews.merge(url, 1, Integer::sum);
-
-        uniqueVisitors.computeIfAbsent(url, k -> ConcurrentHashMap.newKeySet()).add(userId);
-        sources.merge(source, 1, Integer::sum);
-        totalEvents++;
+    public TokenBucket(long maxTokens, long refillRatePerHour) {
+        this.maxTokens = maxTokens;
+        this.refillRatePerMs = refillRatePerHour / (60 * 60 * 1000L);
+        this.currentTokens = new AtomicLong(maxTokens);
+        this.lastRefillTimestamp = new AtomicLong(System.currentTimeMillis());
     }
 
-    public void getDashboard() {
-        System.out.println("--- REAL-TIME DASHBOARD (Updated every 5s) ---");
-
-        PriorityQueue<Map.Entry<String, Integer>> topPages = new PriorityQueue<>(Comparator.comparingInt(Map.Entry::getValue));
-
-        for (Map.Entry<String, Integer> entry : pageViews.entrySet()) {
-            topPages.offer(entry);
-            if (topPages.size() > 10) topPages.poll();
+    public synchronized boolean allowRequest() {
+        refill();
+        if (currentTokens.get() > 0) {
+            currentTokens.decrementAndGet();
+            return true;
         }
+        return false;
+    }
 
-        List<Map.Entry<String, Integer>> sortedTop = new ArrayList<>(topPages);
-        sortedTop.sort((a, b) -> b.getValue().compareTo(a.getValue()));
+    private void refill() {
+        long now = System.currentTimeMillis();
+        long last = lastRefillTimestamp.get();
+        long delta = now - last;
 
-        System.out.println("Top Pages:");
-        for (Map.Entry<String, Integer> entry : sortedTop) {
-            int uniques = uniqueVisitors.get(entry.getKey()).size();
-            System.out.printf("1. %s - %d views (%d unique)\n", entry.getKey(), entry.getValue(), uniques);
+        long tokensToAdd = delta * refillRatePerMs;
+
+        if (tokensToAdd > 0) {
+            long newValue = Math.min(maxTokens, currentTokens.get() + tokensToAdd);
+            currentTokens.set(newValue);
+            lastRefillTimestamp.set(now);
         }
+    }
 
-        System.out.println("\nTraffic Sources:");
-        for (Map.Entry<String, Integer> entry : sources.entrySet()) {
-            double percent = (entry.getValue() * 100.0) / totalEvents;
-            System.out.printf("%s: %.1f%%\n", entry.getKey(), percent);
+    public long getTokens() { return currentTokens.get(); }
+    public long getResetTime() { return (lastRefillTimestamp.get() + (60 * 60 * 1000L)) / 1000L; }
+}
+
+class RateLimiter {
+    private final ConcurrentHashMap<String, TokenBucket> clients = new ConcurrentHashMap<>();
+    private final long LIMIT = 1000;
+
+    public String checkRateLimit(String clientId) {
+        TokenBucket bucket = clients.computeIfAbsent(clientId, k -> new TokenBucket(LIMIT, LIMIT));
+
+        if (bucket.allowRequest()) {
+            return "Allowed (" + bucket.getTokens() + " requests remaining)";
+        } else {
+            return "Denied (0 requests remaining, retry after " + bucket.getResetTime() + "s)";
         }
     }
 }
 
-public class Assignment1{
+public class Assignment1 {
     public static void main(String[] args) {
-        AnalyticsSystem dashboard = new AnalyticsSystem();
+        RateLimiter limiter = new RateLimiter();
 
-        dashboard.processEvent("/news/breaking", "user1", "google");
-        dashboard.processEvent("/news/breaking", "user2", "facebook");
-        dashboard.processEvent("/sports/championship", "user3", "google");
-        dashboard.processEvent("/news/breaking", "user1", "direct"); // Unique check
+        System.out.println(limiter.checkRateLimit("client_1"));
+        System.out.println(limiter.checkRateLimit("client_1"));
 
-        dashboard.getDashboard();
+        for(int i=0; i<1000; i++) limiter.checkRateLimit("client_2");
+        System.out.println(limiter.checkRateLimit("client_2"));
     }
 }
