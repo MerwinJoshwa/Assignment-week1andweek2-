@@ -1,45 +1,68 @@
 import java.util.*;
-import java.util.concurrent.*;
 
-class FlashSaleManager {
-    private ConcurrentHashMap<String, Integer> inventory = new ConcurrentHashMap<>();
+class DNSCache {
+    class DNSEntry {
+        String ip;
+        long expiryTime;
 
-    private ConcurrentHashMap<String, ConcurrentLinkedQueue<Integer>> waitlists = new ConcurrentHashMap<>();
+        DNSEntry(String ip, int ttlSeconds) {
+            this.ip = ip;
+            this.expiryTime = System.currentTimeMillis() + (ttlSeconds * 1000L);
+        }
 
-    public void addProduct(String productId, int stock) {
-        inventory.put(productId, stock);
-        waitlists.put(productId, new ConcurrentLinkedQueue<>());
-    }
-
-    public String purchaseItem(String productId, int userId) {
-        synchronized (inventory) {
-            int currentStock = inventory.getOrDefault(productId, 0);
-
-            if (currentStock > 0) {
-                inventory.put(productId, currentStock - 1);
-                return "Success, " + (currentStock - 1) + " units remaining";
-            } else {
-                ConcurrentLinkedQueue<Integer> queue = waitlists.get(productId);
-                queue.add(userId);
-                return "Added to waiting list, position #" + queue.size();
-            }
+        boolean isExpired() {
+            return System.currentTimeMillis() > expiryTime;
         }
     }
 
-    public int checkStock(String productId) {
-        return inventory.getOrDefault(productId, 0);
+    private Map<String, DNSEntry> cache = new HashMap<>();
+    private int hits = 0;
+    private int misses = 0;
+
+    public String resolve(String domain) {
+        DNSEntry entry = cache.get(domain);
+
+        if (entry != null && !entry.isExpired()) {
+            hits++;
+            System.out.print("Cache HIT -> ");
+            return entry.ip;
+        }
+
+        misses++;
+        if (entry != null) cache.remove(domain); // Clean up expired entry
+
+        System.out.print("Cache MISS -> Querying Upstream -> ");
+        String resolvedIp = queryUpstreamDNS(domain);
+
+        cache.put(domain, new DNSEntry(resolvedIp, 5));
+        return resolvedIp;
+    }
+
+    private String queryUpstreamDNS(String domain) {
+        return "172.217.14." + (new Random().nextInt(255));
+    }
+
+    public void getCacheStats() {
+        double total = hits + misses;
+        double hitRate = (total == 0) ? 0 : (hits / total) * 100;
+        System.out.println("\n--- Stats ---");
+        System.out.println("Hit Rate: " + hitRate + "% | Hits: " + hits + " | Misses: " + misses);
     }
 }
 
-public class Assignment1{
-    public static void main(String[] args) {
-        FlashSaleManager sale = new FlashSaleManager();
-        sale.addProduct("IPHONE15", 2);
-        System.out.println(sale.checkStock("IPHONE15"));
+public class Assignment1 {
+    public static void main(String[] args) throws InterruptedException {
+        DNSCache dns = new DNSCache();
 
+        System.out.println(dns.resolve("google.com"));
 
-        System.out.println(sale.purchaseItem("IPHONE15", 101));
-        System.out.println(sale.purchaseItem("IPHONE15", 102));
-        System.out.println(sale.purchaseItem("IPHONE15", 103));
+        System.out.println(dns.resolve("google.com"));
+
+        System.out.println("\n...Waiting for TTL to expire...");
+        Thread.sleep(6000);
+
+        System.out.println(dns.resolve("google.com"));
+
+        dns.getCacheStats();
     }
 }
